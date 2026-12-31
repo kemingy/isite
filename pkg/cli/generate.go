@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/cockroachdb/errors"
 	"github.com/spf13/cobra"
@@ -54,7 +55,7 @@ func generate(c *cobra.Command, _ []string) error {
 		&pkg.IssueFilterByLabels{Labels: cmd.Label},
 	)
 	if cmd.Input != "" {
-		if err := website.LoadIssuesFromJSON(cmd.Input); err != nil {
+		if err := loadInputIssues(website, cmd.Input); err != nil {
 			return err
 		}
 		fmt.Printf("loaded %d issues from %s\n", len(website.Issues), cmd.Input)
@@ -65,4 +66,20 @@ func generate(c *cobra.Command, _ []string) error {
 		fmt.Printf("found %d issues\n", len(website.Issues))
 	}
 	return website.Generate(cmd)
+}
+
+// loadInputIssues reads issues from path or stdin when path is "-".
+func loadInputIssues(website *pkg.Website, path string) error {
+	if path == "-" {
+		return website.LoadIssuesFromJSON(os.Stdin)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return errors.Wrapf(err, "failed to open input JSON %q", path)
+	}
+	defer func() { _ = f.Close() }()
+	if err := website.LoadIssuesFromJSON(f); err != nil {
+		return errors.Wrapf(err, "failed to load issues from %s", path)
+	}
+	return nil
 }
