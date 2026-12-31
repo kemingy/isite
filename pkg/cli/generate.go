@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/cockroachdb/errors"
 	"github.com/spf13/cobra"
@@ -34,6 +35,7 @@ func init() {
 	generateCmd.Flags().StringVar(&cmd.BaseURL, "base-url", "/", "the base url of the static site")
 	generateCmd.Flags().BoolVar(&cmd.Feed, "feed", true, "generate feed or not")
 	generateCmd.Flags().BoolVar(&cmd.Katex, "katex", false, "enable katex support or not")
+	generateCmd.Flags().StringVar(&cmd.Input, "input", "", "local JSON file produced by `isite fetch` (use - for stdin); when set, skip fetching from GitHub")
 }
 
 func generate(c *cobra.Command, _ []string) error {
@@ -52,9 +54,32 @@ func generate(c *cobra.Command, _ []string) error {
 		&pkg.IssueFilterByState{State: cmd.State},
 		&pkg.IssueFilterByLabels{Labels: cmd.Label},
 	)
-	if err := website.Retrieve(); err != nil {
-		return err
+	if cmd.Input != "" {
+		if err := loadInputIssues(website, cmd.Input); err != nil {
+			return err
+		}
+		fmt.Printf("loaded %d issues from %s\n", len(website.Issues), cmd.Input)
+	} else {
+		if err := website.Retrieve(); err != nil {
+			return err
+		}
+		fmt.Printf("found %d issues\n", len(website.Issues))
 	}
-	fmt.Printf("found %d issues\n", len(website.Issues))
 	return website.Generate(cmd)
+}
+
+// loadInputIssues reads issues from path or stdin when path is "-".
+func loadInputIssues(website *pkg.Website, path string) error {
+	if path == "-" {
+		return website.LoadIssuesFromJSON(os.Stdin)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return errors.Wrapf(err, "failed to open input JSON %q", path)
+	}
+	defer func() { _ = f.Close() }()
+	if err := website.LoadIssuesFromJSON(f); err != nil {
+		return errors.Wrapf(err, "failed to load issues from %s", path)
+	}
+	return nil
 }

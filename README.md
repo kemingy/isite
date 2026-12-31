@@ -20,6 +20,8 @@ Convert GitHub **i**ssues to a web**site**.
 - GitHub Releases: download the pre-built binaries from the [releases](https://github.com/kemingy/isite/releases) page.
 - Docker Image: [`docker pull ghcr.io/kemingy/isite`](https://github.com/kemingy/isite/pkgs/container/isite)
 
+Building from source requires Go **1.27** or newer.
+
 ## Usage
 
 ```bash
@@ -28,6 +30,21 @@ isite generate --help
 
 By default, `isite generate` uses Hugo with the PaperMod theme. After generating the site, build it with Hugo or
 explicitly select another supported engine.
+
+### Fetch once, generate offline (JSON input)
+
+`isite fetch` downloads issues **including all comments** from GitHub and writes them as a JSON array (`-o` specifies the file path, default `-` writes to stdout). It never runs a site generator.
+
+`isite generate --input <file>` (or `--input -` to read stdin) skips fetching from GitHub entirely and generates from that local JSON, preserving comments, reactions, labels, and timestamps. State/creator/label filters are not applied to local input.
+
+```bash
+# Save issues + comments to a file, then generate offline whenever you like
+isite fetch --user kemingy --repo myblog --state all -o issues.json
+isite generate --engine hugo --input issues.json --title "My Blog" --base-url https://example.com
+
+# Or pipe directly (still fetches once per invocation)
+isite fetch --repo isite | isite generate --engine hugo --input -
+```
 
 Hugo and Zola theme clones are cached in `~/.cache/isite/themes` for seven days. Remove expired caches with:
 
@@ -117,7 +134,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       # bump the versions here
-      ISITE_VERSION: v0.4.2
+      ISITE_VERSION: v0.5.0
       HUGO_VERSION: v0.165.0
       USER: ${{ github.repository_owner }}
       REPO: ${{ github.event.repository.name }}
