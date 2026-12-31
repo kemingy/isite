@@ -34,7 +34,7 @@ func init() {
 	generateCmd.Flags().StringVar(&cmd.BaseURL, "base-url", "/", "the base url of the static site")
 	generateCmd.Flags().BoolVar(&cmd.Feed, "feed", true, "generate feed or not")
 	generateCmd.Flags().BoolVar(&cmd.Katex, "katex", false, "enable katex support or not")
-	generateCmd.Flags().StringVar(&cmd.Input, "input", "", "local JSON file containing an array of issues; when set, skip fetching from GitHub (comments are not loaded from JSON)")
+	generateCmd.Flags().StringVar(&cmd.Input, "input", "", "local JSON file produced by `isite fetch` (use - for stdin); when set, skip fetching from GitHub")
 }
 
 func generate(c *cobra.Command, _ []string) error {

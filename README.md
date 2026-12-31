@@ -29,12 +29,19 @@ isite generate --help
 By default, `isite generate` uses Hugo with the PaperMod theme. After generating the site, build it with Hugo or
 explicitly select another supported engine.
 
-### Generate from a local JSON file
+### Fetch once, generate offline (JSON input)
 
-Pass `--input` with a JSON file containing an array of issue objects (matching the `models.Issue` JSON fields such as `title`, `number`, `user`, `body`, `created_at`, `updated_at`, `labels`, `reactions`) to skip fetching issues from GitHub entirely. State/creator/label filters are not applied to local input, and `comments` are not loaded from JSON. `--title` defaults to the repository name (`isite` unless `--repo` is also passed).
+`isite fetch` downloads issues **including all comments** from GitHub and writes them as a JSON array (`-o` specifies the file path, default `-` writes to stdout). It never runs a site generator.
+
+`isite generate --input <file>` (or `--input -` to read stdin) skips fetching from GitHub entirely and generates from that local JSON, preserving comments, reactions, labels, and timestamps. State/creator/label filters are not applied to local input.
 
 ```bash
+# Save issues + comments to a file, then generate offline whenever you like
+isite fetch --user kemingy --repo myblog --state all -o issues.json
 isite generate --engine hugo --input issues.json --title "My Blog" --base-url https://example.com
+
+# Or pipe directly (still fetches once per invocation)
+isite fetch --repo isite | isite generate --engine hugo --input -
 ```
 
 Hugo and Zola theme clones are cached in `~/.cache/isite/themes` for seven days. Remove expired caches with:
@@ -125,7 +132,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       # bump the versions here
-      ISITE_VERSION: v0.4.3
+      ISITE_VERSION: v0.5.0
       HUGO_VERSION: v0.165.0
       USER: ${{ github.repository_owner }}
       REPO: ${{ github.event.repository.name }}
