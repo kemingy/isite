@@ -134,8 +134,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       # bump the versions here
-      ISITE_VERSION: v0.5.0
-      HUGO_VERSION: v0.165.0
+      ISITE_VERSION: v0.5.1
+      HUGO_VERSION: v0.173.2
       USER: ${{ github.repository_owner }}
       REPO: ${{ github.event.repository.name }}
       # change this to your custom domain name

@@ -144,7 +144,7 @@ summary = "Search posts"
 `
 
 const hugoEngagementTemplate = `{{- with .Params.contentKey }}
-{{- with (index site.Data.posts .) }}
+{{- with (index hugo.Data.posts .) }}
 {{- with .bodyHTML }}
 <div class="post-content md-content">{{ . | safeHTML }}</div>
 {{- end }}
@@ -165,7 +165,7 @@ const hugoEngagementTemplate = `{{- with .Params.contentKey }}
 {{- end }}
 {{- end }}
 {{- with .Params.commentsKey }}
-{{- with (index site.Data.comments .) }}
+{{- with (index hugo.Data.comments .) }}
 <section class="isite-comments" aria-labelledby="comments-heading">
   <h2 id="comments-heading">Comments <span>{{ len . }}</span></h2>
   <p class="isite-comments-note">Read-only mirror of the comments on
@@ -189,7 +189,7 @@ const hugoEngagementTemplate = `{{- with .Params.contentKey }}
 
 const hugoTOCTemplate = `{{- $page := . }}
 {{- with $page.Params.contentKey }}
-{{- with (index site.Data.posts .) }}
+{{- with (index hugo.Data.posts .) }}
 {{- with .tocHTML }}
 <details class="toc" {{ if ($page.Param "TocOpen") }}open{{ end }}>
   <summary accesskey="c" title="(Alt + C)">

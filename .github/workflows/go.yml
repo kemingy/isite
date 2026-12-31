@@ -72,7 +72,7 @@ jobs:
       - name: Hugo build test
         env:
           GH_TOKEN: ${{ github.token }}
-          HUGO_VERSION: v0.165.0
+          HUGO_VERSION: v0.173.2
         run: |
           ./bin/isite generate --repo withcode --user kemingy --label "python"
           HUGO_ASSET="hugo_extended_${HUGO_VERSION#v}_linux-amd64.tar.gz"
