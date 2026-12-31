@@ -1,8 +1,8 @@
 package pkg
 
 import (
-	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"io"
 
 	"github.com/cockroachdb/errors"
@@ -13,38 +13,16 @@ import (
 // `isite generate --input`. Embedding models.Issue keeps every field in sync
 // without duplicating field lists (Issue.Comments is tagged json:"-" there).
 // Unlike GitHub's REST issue object (where "comments" is an integer count),
-// "comments" here is an array of comment objects; integer counts are still
-// accepted on input and treated as zero loaded comments.
+// "comments" written here is an array; raw jsontext.Value on read accepts both
+// arrays and integer counts without a custom unmarshal method.
 type issueJSON struct {
 	models.Issue
-	Comments []models.Comment `json:"comments"`
-}
-
-func (j *issueJSON) UnmarshalJSON(data []byte) error {
-	var issue models.Issue
-	if err := json.Unmarshal(data, &issue); err != nil {
-		return err
-	}
-	var raw struct {
-		Comments json.RawMessage `json:"comments"`
-	}
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-	issue.Comments = nil
-	trimmed := bytes.TrimSpace(raw.Comments)
-	if len(trimmed) > 0 && trimmed[0] == '[' {
-		if err := json.Unmarshal(trimmed, &issue.Comments); err != nil {
-			return err
-		}
-	}
-	j.Issue = issue
-	j.Comments = issue.Comments
-	return nil
+	Comments jsontext.Value `json:"comments"`
 }
 
 // WriteIssuesToJSON writes issues (including comments) to out in the interchange
-// format read by generate --input.
+// format read by generate --input. Duplicate keys are not emitted and HTML is
+// not escaped.
 func (w *Website) WriteIssuesToJSON(out io.Writer) error {
 	items := make([]issueJSON, 0, len(w.Issues))
 	for i := range w.Issues {
@@ -55,29 +33,38 @@ func (w *Website) WriteIssuesToJSON(out io.Writer) error {
 		if issue.Comments == nil {
 			issue.Comments = []models.Comment{}
 		}
-		items = append(items, issueJSON{Issue: issue, Comments: issue.Comments})
+		rawComments, err := jsonv2.Marshal(issue.Comments, jsontext.EscapeForHTML(false))
+		if err != nil {
+			return errors.Wrap(err, "failed to encode comments for JSON interchange")
+		}
+		items = append(items, issueJSON{Issue: issue, Comments: jsontext.Value(rawComments)})
 	}
-	enc := json.NewEncoder(out)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	return errors.Wrap(enc.Encode(items), "failed to encode issues to JSON")
+	return errors.Wrap(
+		jsonv2.MarshalWrite(out, items, jsontext.WithIndent("  "), jsontext.EscapeForHTML(false)),
+		"failed to encode issues to JSON",
+	)
 }
 
-// LoadIssuesFromJSON decodes issues from r. Local input is not filtered by
-// state/creator/label.
+// LoadIssuesFromJSON decodes issues from r in a single JSON value (trailing data
+// and duplicate object member names are rejected by encoding/json/v2). Local
+// input is not filtered by state/creator/label.
 func (w *Website) LoadIssuesFromJSON(r io.Reader) error {
 	items := []issueJSON{}
-	dec := json.NewDecoder(r)
-	if err := dec.Decode(&items); err != nil {
+	if err := jsonv2.UnmarshalRead(r, &items); err != nil {
 		return errors.Wrap(err, "failed to decode issues from input JSON")
-	}
-	if dec.More() {
-		return errors.New("unexpected trailing data after issues JSON array")
 	}
 	issues := make([]models.Issue, len(items))
 	for i, item := range items {
 		issue := item.Issue
-		issue.Comments = item.Comments
+		issue.Comments = []models.Comment{}
+		if item.Comments.Kind() == jsontext.KindBeginArray {
+			if err := jsonv2.Unmarshal(item.Comments, &issue.Comments); err != nil {
+				return errors.Wrapf(err, "failed to decode comments for issue #%d", issue.Number)
+			}
+		}
+		if issue.Labels == nil {
+			issue.Labels = []models.Label{}
+		}
 		issues[i] = issue
 	}
 	w.Issues = issues

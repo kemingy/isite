@@ -90,9 +90,11 @@ func TestWebsiteLoadIssuesFromJSONEdgeCases(t *testing.T) {
 	}
 
 	for name, input := range map[string]string{
-		"non-array":      `{"not":"an array"}`,
-		"empty input":    ``,
-		"trailing value": `[{"number": 1}] [2]`,
+		"non-array":        `{"not":"an array"}`,
+		"empty input":      ``,
+		"trailing value":   `[{"number": 1}] [2]`,
+		"duplicate keys":   `[{"number": 1, "number": 2}]`,
+		"bad comment elem": `[{"number": 1, "comments": [123]}]`,
 	} {
 		prev := &Website{Issues: []models.Issue{{Number: 99}}}
 		if err := prev.LoadIssuesFromJSON(strings.NewReader(input)); err == nil {

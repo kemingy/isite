@@ -20,6 +20,8 @@ Convert GitHub **i**ssues to a web**site**.
 - GitHub Releases: download the pre-built binaries from the [releases](https://github.com/kemingy/isite/releases) page.
 - Docker Image: [`docker pull ghcr.io/kemingy/isite`](https://github.com/kemingy/isite/pkgs/container/isite)
 
+Building from source requires Go **1.27** or newer.
+
 ## Usage
 
 ```bash
