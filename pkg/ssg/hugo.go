@@ -413,10 +413,11 @@ type ogToken struct {
 }
 
 // ogTitleLines wraps a title into lines whose display width does not exceed
-// maxWidth, where East Asian Wide/Fullwidth runes count as 2 units and other
-// printable runes as 1 (~half an em in proportional fonts). CJK text can break
-// between characters while Latin words stay whole, and closing punctuation is
-// kept attached to the preceding token so lines do not start with it.
+// maxWidth. East Asian Wide/Fullwidth runes and uppercase Latin runes count as 2
+// units (bold capitals are wide, so budgeted conservatively); other printable
+// runes count as 1 (~half an em). CJK text can break between characters while
+// Latin words stay whole, and closing punctuation stays attached to the
+// preceding token so lines do not start with it.
 func ogTitleLines(title string, maxWidth int) []string {
 	if maxWidth < 1 {
 		return []string{title}
@@ -427,10 +428,12 @@ func ogTitleLines(title string, maxWidth int) []string {
 	}
 	lines := make([]string, 0, (ogTextWidth(title)/maxWidth)+1)
 	line := ""
+	lineWidth := 0
 	flush := func() {
 		if line != "" {
 			lines = append(lines, line)
 			line = ""
+			lineWidth = 0
 		}
 	}
 	for _, tok := range tokens {
@@ -440,18 +443,24 @@ func ogTitleLines(title string, maxWidth int) []string {
 			chunks := ogSplitWideToken(tok.text, maxWidth)
 			lines = append(lines, chunks[:len(chunks)-1]...)
 			line = chunks[len(chunks)-1]
+			lineWidth = ogTextWidth(line)
 			continue
 		}
-		sep := ""
+		sepW := 0
 		if line != "" && tok.spaceBefore {
-			sep = " "
+			sepW = 1
 		}
-		if line != "" && ogTextWidth(line+sep+tok.text) > maxWidth {
+		if line != "" && lineWidth+sepW+w > maxWidth {
 			flush()
 			line = tok.text
-		} else {
-			line += sep + tok.text
+			lineWidth = w
+			continue
 		}
+		if sepW == 1 {
+			line += " "
+		}
+		line += tok.text
+		lineWidth += sepW + w
 	}
 	flush()
 	if len(lines) == 0 {
@@ -477,12 +486,17 @@ func ogTokenizeTitle(title string) []ogToken {
 			spaceBefore = len(tokens) > 0
 			continue
 		}
-		if strings.ContainsRune("，。、；：！？）】》」』,.!?;:)]}", r) && !spaceBefore && word.Len() == 0 && len(tokens) > 0 {
-			// Keep closing punctuation attached to the previous token.
-			tokens[len(tokens)-1].text += string(r)
-			continue
+		if ogIsNoLineStart(r) {
+			flushWord()
+			if len(tokens) > 0 {
+				// Attach closing punctuation to the previous token (even if a
+				// space preceded it) so no line starts with punctuation.
+				tokens[len(tokens)-1].text += string(r)
+				spaceBefore = false
+				continue
+			}
 		}
-		if ogRuneWidth(r) >= 2 {
+		if ogIsWideRune(r) {
 			flushWord()
 			tokens = append(tokens, ogToken{text: string(r), spaceBefore: spaceBefore})
 			spaceBefore = false
@@ -518,17 +532,33 @@ func ogTextWidth(s string) int {
 	return total
 }
 
+func ogIsWideRune(r rune) bool {
+	switch width.LookupRune(r).Kind() {
+	case width.EastAsianFullwidth, width.EastAsianWide:
+		return true
+	default:
+		return false
+	}
+}
+
+var unicodeTerminalPunctuation = unicode.Properties["Terminal_Punctuation"]
+
+// ogIsNoLineStart reports runes that should not begin a line, using Unicode
+// property tables: close punctuation (Pe), final quotation marks (Pf), terminal
+// and infix separators (Terminal_Punctuation), and horizontal ellipsis.
+func ogIsNoLineStart(r rune) bool {
+	return r == '…' || unicode.Is(unicode.Pe, r) || unicode.Is(unicode.Pf, r) || unicode.Is(unicodeTerminalPunctuation, r)
+}
+
 func ogRuneWidth(r rune) int {
 	// Combining marks and zero-width joiners do not advance the cursor.
 	if r == 0x200d || unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r) {
 		return 0
 	}
-	switch width.LookupRune(r).Kind() {
-	case width.EastAsianFullwidth, width.EastAsianWide:
+	if ogIsWideRune(r) || unicode.IsUpper(r) {
 		return 2
-	default:
-		return 1
 	}
+	return 1
 }
 
 func ellipsizeOGLine(line string, maxWidth int) string {

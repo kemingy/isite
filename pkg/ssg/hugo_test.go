@@ -188,14 +188,40 @@ func TestOGRuneWidthCombiningAndEmoji(t *testing.T) {
 	if got := ogTextWidth("，。：「」"); got != 10 {
 		t.Errorf("fullwidth punctuation should have width 2 each, got %d", got)
 	}
+	if got := ogTextWidth("R"); got != 2 {
+		t.Errorf("uppercase bold rune should be budgeted at width 2, got %d", got)
+	}
+	if got := ogTextWidth("Rust"); got != 5 {
+		t.Errorf("expected Rust width 5, got %d", got)
+	}
+}
+
+func TestOGIsNoLineStartUsesUnicodeProperties(t *testing.T) {
+	for _, r := range "）｝」』”’»，。、：；！？.,;:?!…" {
+		if !ogIsNoLineStart(r) {
+			t.Errorf("expected %q to be forbidden at line start", r)
+		}
+	}
+	for _, r := range "(（[{「『“‘《AB中文" {
+		if ogIsNoLineStart(r) {
+			t.Errorf("did not expect %q to be forbidden at line start", r)
+		}
+	}
 }
 
 func TestOGTitleLinesNeverStartWithClosingPunctuation(t *testing.T) {
-	title := "关于软件架构演进与团队协作效率提升的一些深入思考与总结，以及后续实践中的具体经验教训"
-	for _, line := range ogTitleLines(title, 20) {
-		first, _ := utf8.DecodeRuneInString(line)
-		if strings.ContainsRune("，。、；：！？）】》」』,.!?;:)]}", first) {
-			t.Errorf("line starts with closing punctuation %q: %q", first, line)
+	titles := []string{
+		"关于软件架构演进与团队协作效率提升的一些深入思考与总结，以及后续实践中的具体经验教训",
+		"标题（见附录）关于配置选项（包含特殊参数）的详细说明和注意事项",
+		"标题 。即使标点前有空格也不应该让标点出现在下一行的开头部分",
+		"Unicode quotes “hello” ‘world’ ｝ and trailing brackets 】 next",
+	}
+	for _, title := range titles {
+		for _, line := range ogTitleLines(title, 20) {
+			first, _ := utf8.DecodeRuneInString(line)
+			if ogIsNoLineStart(first) {
+				t.Errorf("line starts with closing punctuation %q: %q (title %q)", first, line, title)
+			}
 		}
 	}
 }
