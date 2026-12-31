@@ -8,6 +8,7 @@ on:
     branches: ["main"]
     paths:
       - ".github/workflows/**"
+      - ".goreleaser.yaml"
       - "**.go"
       - "Makefile"
       - "go.**"
@@ -15,6 +16,7 @@ on:
     branches: ["main"]
     paths:
       - ".github/workflows/**"
+      - ".goreleaser.yaml"
       - "**.go"
       - "Makefile"
       - "go.**"
