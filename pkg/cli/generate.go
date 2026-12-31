@@ -34,6 +34,7 @@ func init() {
 	generateCmd.Flags().StringVar(&cmd.BaseURL, "base-url", "/", "the base url of the static site")
 	generateCmd.Flags().BoolVar(&cmd.Feed, "feed", true, "generate feed or not")
 	generateCmd.Flags().BoolVar(&cmd.Katex, "katex", false, "enable katex support or not")
+	generateCmd.Flags().StringVar(&cmd.Input, "input", "", "local JSON file containing an array of issues; when set, skip fetching from GitHub (comments are not loaded from JSON)")
 }
 
 func generate(c *cobra.Command, _ []string) error {
@@ -52,9 +53,16 @@ func generate(c *cobra.Command, _ []string) error {
 		&pkg.IssueFilterByState{State: cmd.State},
 		&pkg.IssueFilterByLabels{Labels: cmd.Label},
 	)
-	if err := website.Retrieve(); err != nil {
-		return err
+	if cmd.Input != "" {
+		if err := website.LoadIssuesFromJSON(cmd.Input); err != nil {
+			return err
+		}
+		fmt.Printf("loaded %d issues from %s\n", len(website.Issues), cmd.Input)
+	} else {
+		if err := website.Retrieve(); err != nil {
+			return err
+		}
+		fmt.Printf("found %d issues\n", len(website.Issues))
 	}
-	fmt.Printf("found %d issues\n", len(website.Issues))
 	return website.Generate(cmd)
 }

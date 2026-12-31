@@ -15,4 +15,6 @@ type Command struct {
 	BaseURL       string
 	Feed          bool
 	Katex         bool
+	// Input is a local JSON file of issues; when set, skip fetching from GitHub.
+	Input string
 }

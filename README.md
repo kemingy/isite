@@ -29,6 +29,14 @@ isite generate --help
 By default, `isite generate` uses Hugo with the PaperMod theme. After generating the site, build it with Hugo or
 explicitly select another supported engine.
 
+### Generate from a local JSON file
+
+Pass `--input` with a JSON file containing an array of issue objects (matching the `models.Issue` JSON fields such as `title`, `number`, `user`, `body`, `created_at`, `updated_at`, `labels`, `reactions`) to skip fetching issues from GitHub entirely. State/creator/label filters are not applied to local input, and `comments` are not loaded from JSON. `--title` defaults to the repository name (`isite` unless `--repo` is also passed).
+
+```bash
+isite generate --engine hugo --input issues.json --title "My Blog" --base-url https://example.com
+```
+
 Hugo and Zola theme clones are cached in `~/.cache/isite/themes` for seven days. Remove expired caches with:
 
 ```bash
@@ -117,7 +125,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       # bump the versions here
-      ISITE_VERSION: v0.4.2
+      ISITE_VERSION: v0.4.3
       HUGO_VERSION: v0.165.0
       USER: ${{ github.repository_owner }}
       REPO: ${{ github.event.repository.name }}

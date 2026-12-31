@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 
@@ -211,6 +212,22 @@ func (w *Website) Retrieve() error {
 			}
 		}
 	}
+	return nil
+}
+
+// LoadIssuesFromJSON reads pre-fetched issues from a local JSON file so generation
+// can run without calling GitHub. State/creator/label filters are not applied to
+// local input, and Comments (tagged json:"-" on models.Issue) stay empty.
+func (w *Website) LoadIssuesFromJSON(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return errors.Wrap(err, "failed to read input JSON file")
+	}
+	issues := []models.Issue{}
+	if err := json.Unmarshal(data, &issues); err != nil {
+		return errors.Wrap(err, "failed to decode issues from input JSON")
+	}
+	w.Issues = issues
 	return nil
 }
 
