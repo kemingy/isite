@@ -9,9 +9,12 @@ import (
 	"path/filepath"
 	"strings"
 	"text/template"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/cockroachdb/errors"
 	xhtml "golang.org/x/net/html"
+	"golang.org/x/text/width"
 
 	"github.com/kemingy/isite/pkg/models"
 	"github.com/kemingy/isite/pkg/tools"
@@ -29,6 +32,10 @@ const (
 	hugoCommentsDataDir   = "data/comments"
 	hugoPostsDataDir      = "data/posts"
 	hugoTOCPartial        = "layouts/_partials/toc.html"
+	// OG title font-size is 68px and text starts at x=120 inside a card ending at
+	// x=1116. One width unit is ~half an em (~34px), so 26 units fit comfortably.
+	ogTitleMaxWidth = 26
+	ogTitleMaxLines = 4
 )
 
 // Hugo receives sanitized HTML so unsafe raw HTML is never processed by its
@@ -365,13 +372,10 @@ func (h *Hugo) writeOGImage(path string, issue models.Issue) error {
 	title := html.EscapeString(issue.Title)
 	siteTitle := html.EscapeString(h.Title)
 	author := html.EscapeString(issue.User.Login)
-	titleLines := ogTitleLines(issue.Title, 26)
-	if len(titleLines) > 4 {
-		titleLines = titleLines[:4]
-		last := []rune(titleLines[3])
-		if len(last) > 0 {
-			titleLines[3] = string(last[:len(last)-1]) + "…"
-		}
+	titleLines := ogTitleLines(issue.Title, ogTitleMaxWidth)
+	if len(titleLines) > ogTitleMaxLines {
+		titleLines = titleLines[:ogTitleMaxLines]
+		titleLines[ogTitleMaxLines-1] = ellipsizeOGLine(titleLines[ogTitleMaxLines-1], ogTitleMaxWidth)
 	}
 	var titleSVG strings.Builder
 	for index, line := range titleLines {
@@ -403,44 +407,170 @@ func (h *Hugo) writeOGImage(path string, issue models.Issue) error {
 	return nil
 }
 
-func ogTitleLines(title string, maxRunes int) []string {
-	if maxRunes < 1 {
+type ogToken struct {
+	text        string
+	spaceBefore bool
+}
+
+// ogTitleLines wraps a title into lines whose display width does not exceed
+// maxWidth. East Asian Wide/Fullwidth runes and uppercase Latin runes count as 2
+// units (bold capitals are wide, so budgeted conservatively); other printable
+// runes count as 1 (~half an em). CJK text can break between characters while
+// Latin words stay whole, and closing punctuation stays attached to the
+// preceding token so lines do not start with it.
+func ogTitleLines(title string, maxWidth int) []string {
+	if maxWidth < 1 {
 		return []string{title}
 	}
-	words := strings.Fields(title)
-	if len(words) == 0 {
+	tokens := ogTokenizeTitle(title)
+	if len(tokens) == 0 {
 		return []string{""}
 	}
-	lines := make([]string, 0, (len([]rune(title))/maxRunes)+1)
+	lines := make([]string, 0, (ogTextWidth(title)/maxWidth)+1)
 	line := ""
-	for _, word := range words {
-		if len([]rune(word)) > maxRunes {
-			if line != "" {
-				lines = append(lines, line)
-			}
-			runes := []rune(word)
-			for len(runes) > maxRunes {
-				lines = append(lines, string(runes[:maxRunes]))
-				runes = runes[maxRunes:]
-			}
-			line = string(runes)
+	lineWidth := 0
+	flush := func() {
+		if line != "" {
+			lines = append(lines, line)
+			line = ""
+			lineWidth = 0
+		}
+	}
+	for _, tok := range tokens {
+		w := ogTextWidth(tok.text)
+		if w > maxWidth {
+			flush()
+			chunks := ogSplitWideToken(tok.text, maxWidth)
+			lines = append(lines, chunks[:len(chunks)-1]...)
+			line = chunks[len(chunks)-1]
+			lineWidth = ogTextWidth(line)
 			continue
 		}
-		candidate := word
-		if line != "" {
-			candidate = line + " " + word
+		sepW := 0
+		if line != "" && tok.spaceBefore {
+			sepW = 1
 		}
-		if len([]rune(candidate)) > maxRunes && line != "" {
-			lines = append(lines, line)
-			line = word
-		} else {
-			line = candidate
+		if line != "" && lineWidth+sepW+w > maxWidth {
+			flush()
+			line = tok.text
+			lineWidth = w
+			continue
 		}
+		if sepW == 1 {
+			line += " "
+		}
+		line += tok.text
+		lineWidth += sepW + w
 	}
-	if line != "" {
-		lines = append(lines, line)
+	flush()
+	if len(lines) == 0 {
+		return []string{""}
 	}
 	return lines
+}
+
+func ogTokenizeTitle(title string) []ogToken {
+	var tokens []ogToken
+	var word strings.Builder
+	wordSpace := false
+	spaceBefore := false
+	flushWord := func() {
+		if word.Len() > 0 {
+			tokens = append(tokens, ogToken{text: word.String(), spaceBefore: wordSpace})
+			word.Reset()
+		}
+	}
+	for _, r := range title {
+		if unicode.IsSpace(r) {
+			flushWord()
+			spaceBefore = len(tokens) > 0
+			continue
+		}
+		if ogIsNoLineStart(r) {
+			flushWord()
+			if len(tokens) > 0 {
+				// Attach closing punctuation to the previous token (even if a
+				// space preceded it) so no line starts with punctuation.
+				tokens[len(tokens)-1].text += string(r)
+				spaceBefore = false
+				continue
+			}
+		}
+		if ogIsWideRune(r) {
+			flushWord()
+			tokens = append(tokens, ogToken{text: string(r), spaceBefore: spaceBefore})
+			spaceBefore = false
+			continue
+		}
+		if word.Len() == 0 {
+			wordSpace = spaceBefore
+			spaceBefore = false
+		}
+		word.WriteRune(r)
+	}
+	flushWord()
+	return tokens
+}
+
+func ogSplitWideToken(word string, maxWidth int) []string {
+	var chunks []string
+	for _, r := range word {
+		if len(chunks) == 0 || ogTextWidth(chunks[len(chunks)-1]+string(r)) > maxWidth {
+			chunks = append(chunks, string(r))
+		} else {
+			chunks[len(chunks)-1] += string(r)
+		}
+	}
+	return chunks
+}
+
+func ogTextWidth(s string) int {
+	total := 0
+	for _, r := range s {
+		total += ogRuneWidth(r)
+	}
+	return total
+}
+
+func ogIsWideRune(r rune) bool {
+	switch width.LookupRune(r).Kind() {
+	case width.EastAsianFullwidth, width.EastAsianWide:
+		return true
+	default:
+		return false
+	}
+}
+
+var unicodeTerminalPunctuation = unicode.Properties["Terminal_Punctuation"]
+
+// ogIsNoLineStart reports runes that should not begin a line, using Unicode
+// property tables: close punctuation (Pe), final quotation marks (Pf), terminal
+// and infix separators (Terminal_Punctuation), and horizontal ellipsis.
+func ogIsNoLineStart(r rune) bool {
+	return r == '…' || unicode.Is(unicode.Pe, r) || unicode.Is(unicode.Pf, r) || unicode.Is(unicodeTerminalPunctuation, r)
+}
+
+func ogRuneWidth(r rune) int {
+	// Combining marks and zero-width joiners do not advance the cursor.
+	if r == 0x200d || unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r) {
+		return 0
+	}
+	if ogIsWideRune(r) || unicode.IsUpper(r) {
+		return 2
+	}
+	return 1
+}
+
+func ellipsizeOGLine(line string, maxWidth int) string {
+	const ellipsis = "…"
+	if maxWidth < ogTextWidth(ellipsis) {
+		return line
+	}
+	for line != "" && ogTextWidth(line+ellipsis) > maxWidth {
+		_, size := utf8.DecodeLastRuneInString(line)
+		line = line[:len(line)-size]
+	}
+	return line + ellipsis
 }
 
 func (h *Hugo) writePages(path string) error {

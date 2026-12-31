@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/kemingy/isite/pkg/models"
 )
@@ -117,9 +118,158 @@ func TestOGTitleLinesWrapLongTitles(t *testing.T) {
 		t.Fatalf("wrapped title has %d lines, want at least 3: %#v", len(lines), lines)
 	}
 	for _, line := range lines {
-		if len([]rune(line)) > 20 {
-			t.Fatalf("wrapped line is too long: %q", line)
+		if ogTextWidth(line) > 20 {
+			t.Fatalf("wrapped line is too wide (%d > 20): %q", ogTextWidth(line), line)
 		}
+	}
+}
+
+func TestOGTitleLinesWrapCJKByDisplayWidth(t *testing.T) {
+	title := "从熊猫头动画到人工智能短剧的演变以及剧本与制作困境的深入分析"
+	lines := ogTitleLines(title, ogTitleMaxWidth)
+	if len(lines) < 2 {
+		t.Fatalf("expected CJK title to wrap onto multiple lines: %#v", lines)
+	}
+	if got := strings.Join(lines, ""); got != title {
+		t.Fatalf("wrapped CJK lines lost or reordered characters: got %q, want %q", got, title)
+	}
+	for _, line := range lines {
+		if w := ogTextWidth(line); w > ogTitleMaxWidth {
+			t.Errorf("CJK line width %d exceeds budget %d: %q", w, ogTitleMaxWidth, line)
+		}
+		// At 68px font-size, 26 half-em units should fit at most 13 CJK glyphs.
+		if n := len([]rune(line)); n > ogTitleMaxWidth/2 {
+			t.Errorf("CJK line has %d glyphs, want at most %d: %q", n, ogTitleMaxWidth/2, line)
+		}
+	}
+}
+
+func TestOGTitleLinesWrapMixedCJKAndLatin(t *testing.T) {
+	const maxWidth = 26
+	title := "从熊猫头动画到 AI 短剧与 LLM 视频生成技术探索：Script & Workflow 实践记录"
+	lines := ogTitleLines(title, maxWidth)
+	for _, line := range lines {
+		if line == "" {
+			t.Fatal("wrapped lines must not be empty")
+		}
+		if w := ogTextWidth(line); w > maxWidth {
+			t.Errorf("line width %d exceeds %d: %q", w, maxWidth, line)
+		}
+	}
+	stripSpaces := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	if got, want := stripSpaces(strings.Join(lines, "")), stripSpaces(title); got != want {
+		t.Fatalf("content changed after wrapping: got %q, want %q", got, want)
+	}
+}
+
+func TestOGTitleLinesHardSplitUnbrokenWideToken(t *testing.T) {
+	title := "Rust拼写检查器拼音输入法引擎" // 15 runes but 23 display columns; fits on one 26-col line
+	lines := ogTitleLines(title, 20)
+	if len(lines) < 2 {
+		t.Fatalf("expected hard split for 23-column token with budget 20: %#v", lines)
+	}
+	if got := strings.Join(lines, ""); got != title {
+		t.Fatalf("hard split changed token: got %q, want %q", got, title)
+	}
+	for _, line := range lines {
+		if ogTextWidth(line) > 20 {
+			t.Errorf("hard-split line exceeds 20 columns: %q", line)
+		}
+	}
+}
+
+func TestOGRuneWidthCombiningAndEmoji(t *testing.T) {
+	if got := ogTextWidth("e\u0301"); got != 1 {
+		t.Errorf("combining mark should add 0 width, got width %d for %q", got, "e\u0301")
+	}
+	if got := ogTextWidth("🎉"); got != 2 {
+		t.Errorf("emoji should have width 2, got %d", got)
+	}
+	if got := ogTextWidth("，。：「」"); got != 10 {
+		t.Errorf("fullwidth punctuation should have width 2 each, got %d", got)
+	}
+	if got := ogTextWidth("R"); got != 2 {
+		t.Errorf("uppercase bold rune should be budgeted at width 2, got %d", got)
+	}
+	if got := ogTextWidth("Rust"); got != 5 {
+		t.Errorf("expected Rust width 5, got %d", got)
+	}
+}
+
+func TestOGIsNoLineStartUsesUnicodeProperties(t *testing.T) {
+	for _, r := range "）｝」』”’»，。、：；！？.,;:?!…" {
+		if !ogIsNoLineStart(r) {
+			t.Errorf("expected %q to be forbidden at line start", r)
+		}
+	}
+	for _, r := range "(（[{「『“‘《AB中文" {
+		if ogIsNoLineStart(r) {
+			t.Errorf("did not expect %q to be forbidden at line start", r)
+		}
+	}
+}
+
+func TestOGTitleLinesNeverStartWithClosingPunctuation(t *testing.T) {
+	titles := []string{
+		"关于软件架构演进与团队协作效率提升的一些深入思考与总结，以及后续实践中的具体经验教训",
+		"标题（见附录）关于配置选项（包含特殊参数）的详细说明和注意事项",
+		"标题 。即使标点前有空格也不应该让标点出现在下一行的开头部分",
+		"Unicode quotes “hello” ‘world’ ｝ and trailing brackets 】 next",
+	}
+	for _, title := range titles {
+		for _, line := range ogTitleLines(title, 20) {
+			first, _ := utf8.DecodeRuneInString(line)
+			if ogIsNoLineStart(first) {
+				t.Errorf("line starts with closing punctuation %q: %q (title %q)", first, line, title)
+			}
+		}
+	}
+}
+
+func TestWriteOGImageBoundsLongCJKLines(t *testing.T) {
+	path := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(path, hugoOGDir), 0755); err != nil {
+		t.Fatal(err)
+	}
+	issue := models.Issue{Number: 7, Title: strings.Repeat("从熊猫头动画到人工智能短剧的演变与思考", 4)}
+	issue.User.Login = "kemingy"
+	h := &Hugo{Title: "Cyanide"}
+	if err := h.writeOGImage(path, issue); err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Texts []struct {
+			Spans []string `xml:"tspan"`
+		} `xml:"text"`
+	}
+	data, err := os.ReadFile(filepath.Join(path, hugoOGDir, "issue-7.svg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := xml.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Texts) == 0 || len(doc.Texts[0].Spans) != ogTitleMaxLines {
+		t.Fatalf("expected %d title tspan lines, got %+v", ogTitleMaxLines, doc.Texts)
+	}
+	for _, line := range doc.Texts[0].Spans {
+		if w := ogTextWidth(line); w > ogTitleMaxWidth {
+			t.Errorf("rendered tspan width %d exceeds %d: %q", w, ogTitleMaxWidth, line)
+		}
+	}
+	if !strings.HasSuffix(doc.Texts[0].Spans[ogTitleMaxLines-1], "…") {
+		t.Errorf("truncated last title line should end with ellipsis: %q", doc.Texts[0].Spans[ogTitleMaxLines-1])
+	}
+}
+
+func TestEllipsizeOGLineFitsWidthBudget(t *testing.T) {
+	line := strings.Repeat("一", 13) // exactly 26 columns
+	got := ellipsizeOGLine(line, ogTitleMaxWidth)
+	if !strings.HasSuffix(got, "…") {
+		t.Fatalf("ellipsized line must end with ellipsis: %q", got)
+	}
+	if w := ogTextWidth(got); w > ogTitleMaxWidth {
+		t.Fatalf("ellipsized line width %d exceeds %d: %q", w, ogTitleMaxWidth, got)
 	}
 }
 
