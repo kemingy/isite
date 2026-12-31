@@ -66,8 +66,8 @@ func assertHugoGeneratedFiles(t *testing.T, output string) {
 			t.Errorf("Hugo post does not contain %q:\n%s", text, post)
 		}
 	}
-	assertFileContains(t, filepath.Join(output, hugoEngagementPartial), "isite-reactions", "isite-comments", "Read-only mirror", "this GitHub issue", "safeHTML", "isite-comment-body md-content", "site.Data.comments", ".body", "site.Data.posts")
-	assertFileContains(t, filepath.Join(output, hugoTOCPartial), "site.Data.posts", "tocHTML", "safeHTML")
+	assertFileContains(t, filepath.Join(output, hugoEngagementPartial), "isite-reactions", "isite-comments", "Read-only mirror", "this GitHub issue", "safeHTML", "isite-comment-body md-content", "hugo.Data.comments", ".body", "hugo.Data.posts")
+	assertFileContains(t, filepath.Join(output, hugoTOCPartial), "hugo.Data.posts", "tocHTML", "safeHTML")
 	commentsJSON := readHugoFile(t, filepath.Join(output, hugoCommentsDataDir, "issue-42.json"))
 	if !strings.Contains(commentsJSON, "A quoted comment") || !strings.Contains(commentsJSON, `\u003cblockquote\u003e`) || !strings.Contains(commentsJSON, `class=\"chroma\"`) {
 		t.Errorf("comments JSON does not contain sanitized HTML: %s", commentsJSON)
