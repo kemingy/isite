@@ -18,9 +18,9 @@ builds:
       - -trimpath
     ldflags:
       - -s -w
-      - -X github.com/kemingy/isite/pkg/version.gitTag={{ .Tag }}
-      - -X github.com/kemingy/isite/pkg/version.buildDate={{ .Date }}
-      - -X github.com/kemingy/isite/pkg/version.gitCommit={{ .Commit }}
+      - -X github.com/kemingy/isite/pkg/pkgversion.gitTag={{ .Tag }}
+      - -X github.com/kemingy/isite/pkg/pkgversion.buildDate={{ .Date }}
+      - -X github.com/kemingy/isite/pkg/pkgversion.gitCommit={{ .Commit }}
 
 archives:
   - name_template: >-
