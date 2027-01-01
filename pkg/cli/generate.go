@@ -36,6 +36,9 @@ func init() {
 	generateCmd.Flags().BoolVar(&cmd.Feed, "feed", true, "generate feed or not")
 	generateCmd.Flags().BoolVar(&cmd.Katex, "katex", false, "enable katex support or not")
 	generateCmd.Flags().StringVar(&cmd.Input, "input", "", "local JSON file produced by `isite fetch` (use - for stdin); when set, skip fetching from GitHub")
+	generateCmd.Flags().StringVar(&cmd.OGFormat, "og-format", "png", "Open Graph card image format (png or svg); falls back to svg for Hugo/Zola if no font is found for png")
+	generateCmd.Flags().StringVar(&cmd.OGFont, "font", "", "path to font file (.ttf/.otf/.ttc) for PNG OG cards; auto-detects system CJK fonts when empty")
+	generateCmd.Flags().StringVar(&cmd.OGFontBold, "font-bold", "", "optional bold font file path for PNG OG titles (defaults to --font)")
 }
 
 func generate(c *cobra.Command, _ []string) error {
