@@ -31,6 +31,15 @@ isite generate --help
 By default, `isite generate` uses Hugo with the PaperMod theme. After generating the site, build it with Hugo or
 explicitly select another supported engine.
 
+### Open Graph card images
+
+Hugo and Zola backends generate Open Graph card images by default in **PNG** (`static/images/og/issue-<n>.png`) so link previews work on platforms like Telegram.
+
+- Fonts are **not embedded** in `isite`. Pass `--font /path/to/font.otf` (and optional `--font-bold`) for PNG cards — `.ttf`, `.otf` (including CFF `.otf`), and `.ttc` are supported. When `--font-bold` is omitted it uses `--font`.
+- If `--font` is not set, `isite` auto-detects common system CJK fonts on Linux/macOS/Windows. If none are found, it prints a warning and falls back to SVG cards so builds never fail.
+- Pass `--og-format svg` to force live-text SVG cards instead of PNG.
+- Hugo `cover.image` and Zola `extra.og_image` paths are relative to `base_url`, so subpath deployments resolve correctly.
+
 ### Fetch once, generate offline (JSON input)
 
 `isite fetch` downloads issues **including all comments** from GitHub and writes them as a JSON array (`-o` specifies the file path, default `-` writes to stdout). It never runs a site generator.
@@ -134,7 +143,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       # bump the versions here
-      ISITE_VERSION: v0.5.1
+      ISITE_VERSION: v0.6.0
       HUGO_VERSION: v0.173.2
       USER: ${{ github.repository_owner }}
       REPO: ${{ github.event.repository.name }}

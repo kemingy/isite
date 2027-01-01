@@ -29,6 +29,7 @@ tags = [{{ range .Labels }} "{{ .Name }}", {{ end }}]
 [extra]
 author = "{{ .User.Login }}"
 avatar = "{{ .User.AvatarURL }}"
+og_image = "{{ .OGImage }}"
 issue_url = "{{ .URL }}"
 [extra.reactions]
 thumbs_up = {{ .Reactions.ThumbUp }}
@@ -50,6 +51,52 @@ updated_at = "{{ .UpdatedAt }}"
 +++
 
 {{ render_markdown .Body }}
+`
+
+const zolaOGMacrosTemplate = `{% component opengraph(config, current_path, page, section, current_url) %}
+{%- if current_path and current_path == "/" -%}
+    <meta property="og:title" content="{{ config.title }}">
+{% elif current_path -%}
+    {%- set og_title = page?.title | default(value=section?.title | default(value=config.title)) -%}
+    <meta property="og:title" content="{{ og_title | safe }}">
+{% endif -%}
+{%- if page -%}
+    <meta property="og:type" content="article">
+{% else -%}
+    <meta property="og:type" content="website">
+{% endif -%}
+{%- if current_url -%}
+    {%- set og_permalink = page?.permalink | default(value=current_url) -%}
+    <meta property="og:url" content="{{ og_permalink | safe }}">
+{% endif -%}
+{%- if page -%}
+    {%- set og_summary = (page.description or page.summary or page.content or "") | truncate(length=120) | markdown(inline=true) | newlines_to_br | replace(from="<br>", to=" ") | striptags -%}
+{% elif section -%}
+    {%- set og_summary = (section.description or config.description or "") | markdown(inline=true) | striptags -%}
+{% else -%}
+    {%- set og_summary = config.description | markdown(inline=true) | striptags -%}
+{% endif -%}
+<meta property="og:description" content="{{ og_summary }}">
+<meta property="og:site_name" content="{{ config.title }}">
+{%- if page and page.date -%}
+    <meta property="article:published_time" content="{{ page.date }}">
+{%- endif -%}
+{%- if page and page.updated -%}
+    <meta property="article:modified_time" content="{{ page.updated }}">
+{%- endif -%}
+{%- if page and page.taxonomies and page.taxonomies.tags -%}
+    {%- for tag in page.taxonomies.tags -%}
+        <meta property="article:tag" content="{{ tag }}">
+    {%- endfor -%}
+{%- endif -%}
+{%- if page and page.extra.og_image -%}
+    <meta property="og:image" content="{{ get_url(path=page.extra.og_image) | safe }}">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:image" content="{{ get_url(path=page.extra.og_image) | safe }}">
+{%- endif -%}
+{% endcomponent opengraph %}
 `
 
 const zolaIndexTemplate = `
@@ -100,6 +147,9 @@ type Zola struct {
 	Feed          bool
 	Katex         bool
 	Taxonomies    []string
+	OGFormat      string
+	OGFont        string
+	OGFontBold    string
 }
 
 func NewZola(cmd *models.Command, meta *models.Repository) *Zola {
@@ -131,6 +181,9 @@ func NewZola(cmd *models.Command, meta *models.Repository) *Zola {
 		Feed:          cmd.Feed,
 		Katex:         cmd.Katex,
 		Taxonomies:    []string{"tags"},
+		OGFormat:      cmd.OGFormat,
+		OGFont:        cmd.OGFont,
+		OGFontBold:    cmd.OGFontBold,
 	}
 }
 
@@ -193,6 +246,14 @@ func (z *Zola) generateIndex(path string) error {
 	return nil
 }
 
+func (z *Zola) generateOGTemplate(path string) error {
+	err := os.WriteFile(filepath.Join(path, "templates", "og_macros.html"), []byte(zolaOGMacrosTemplate), 0644)
+	if err != nil {
+		return errors.Wrap(err, "failed to write zola og template override")
+	}
+	return nil
+}
+
 func (z *Zola) generatePost(path string, issues []models.Issue) error {
 	funcMap := template.FuncMap{
 		templateTOMLEscape: tools.EscapeTOMLString,
@@ -202,17 +263,30 @@ func (z *Zola) generatePost(path string, issues []models.Issue) error {
 	if err != nil {
 		return errors.Wrap(err, "failed to parse zola post template")
 	}
+	og, err := newConfiguredOGRenderer(z.Title, z.OGFormat, z.OGFont, z.OGFontBold)
+	if err != nil {
+		return errors.Wrap(err, "failed to initialize OG image renderer")
+	}
+	defer func() { _ = og.Close() }()
+
+	staticDir := filepath.Join(path, "static")
 	for _, issue := range issues {
-		var postBuf bytes.Buffer
-		err = post.Execute(&postBuf, issue)
+		ogImage, err := og.renderOG(staticDir, issue.Number, issue.Title, issue.User.Login)
 		if err != nil {
+			return errors.Wrapf(err, "failed to write OG image for issue #%d", issue.Number)
+		}
+		var postBuf bytes.Buffer
+		data := struct {
+			models.Issue
+			OGImage string
+		}{Issue: issue, OGImage: ogImage}
+		if err := post.Execute(&postBuf, data); err != nil {
 			return errors.Wrap(err, "failed to execute zola post template")
 		}
-		err = os.WriteFile(
+		if err := os.WriteFile(
 			filepath.Join(path, "content", fmt.Sprintf("issue-%d.md", issue.Number)),
 			postBuf.Bytes(),
-			0644)
-		if err != nil {
+			0644); err != nil {
 			return errors.Wrap(err, "failed to write zola post file")
 		}
 	}
@@ -229,7 +303,7 @@ func (z *Zola) Generate(issues []models.Issue, outputDir string) error {
 	}
 
 	for _, fn := range []func(path string) error{
-		z.generateDir, z.downloadTheme, z.generateConfig, z.generateIndex,
+		z.generateDir, z.downloadTheme, z.generateConfig, z.generateIndex, z.generateOGTemplate,
 	} {
 		if err = fn(path); err != nil {
 			return err

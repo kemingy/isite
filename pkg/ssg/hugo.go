@@ -9,12 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 	"text/template"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/cockroachdb/errors"
 	xhtml "golang.org/x/net/html"
-	"golang.org/x/text/width"
 
 	"github.com/kemingy/isite/pkg/models"
 	"github.com/kemingy/isite/pkg/tools"
@@ -32,10 +29,6 @@ const (
 	hugoCommentsDataDir   = "data/comments"
 	hugoPostsDataDir      = "data/posts"
 	hugoTOCPartial        = "layouts/_partials/toc.html"
-	// OG title font-size is 68px and text starts at x=120 inside a card ending at
-	// x=1116. One width unit is ~half an em (~34px), so 26 units fit comfortably.
-	ogTitleMaxWidth = 26
-	ogTitleMaxLines = 4
 )
 
 // Hugo receives sanitized HTML so unsafe raw HTML is never processed by its
@@ -66,7 +59,7 @@ rocket = {{ .Reactions.Rocket }}
 eyes = {{ .Reactions.Eyes }}
 
 [cover]
-image = "/images/og/issue-{{ .Number }}.svg"
+image = "{{ .CoverImage }}"
 alt = {{ toml_escape .Title }}
 hidden = true
 +++
@@ -253,6 +246,9 @@ type Hugo struct {
 	Description   string
 	Feed          bool
 	Katex         bool
+	OGFormat      string
+	OGFont        string
+	OGFontBold    string
 }
 
 func NewHugo(cmd *models.Command, meta *models.Repository) *Hugo {
@@ -277,6 +273,9 @@ func NewHugo(cmd *models.Command, meta *models.Repository) *Hugo {
 		Description:   description,
 		Feed:          cmd.Feed,
 		Katex:         cmd.Katex,
+		OGFormat:      cmd.OGFormat,
+		OGFont:        cmd.OGFont,
+		OGFontBold:    cmd.OGFontBold,
 	}
 }
 
@@ -337,18 +336,30 @@ func (h *Hugo) writePosts(path string, issues []models.Issue) error {
 	if err != nil {
 		return errors.Wrap(err, "failed to parse Hugo post template")
 	}
+	og, err := newConfiguredOGRenderer(h.Title, h.OGFormat, h.OGFont, h.OGFontBold)
+	if err != nil {
+		return errors.Wrap(err, "failed to initialize OG image renderer")
+	}
+	defer func() { _ = og.Close() }()
+
 	dir := filepath.Join(path, hugoContentDir)
+	staticDir := filepath.Join(path, "static")
 	for _, issue := range issues {
+		coverImage, err := og.renderOG(staticDir, issue.Number, issue.Title, issue.User.Login)
+		if err != nil {
+			return errors.Wrapf(err, "failed to write OG image for issue #%d", issue.Number)
+		}
 		var buf bytes.Buffer
-		if err := t.Execute(&buf, issue); err != nil {
+		data := struct {
+			models.Issue
+			CoverImage string
+		}{Issue: issue, CoverImage: coverImage}
+		if err := t.Execute(&buf, data); err != nil {
 			return errors.Wrapf(err, "failed to execute Hugo post template for issue #%d", issue.Number)
 		}
 		name := filepath.Join(dir, fmt.Sprintf("issue-%d.md", issue.Number))
 		if err := os.WriteFile(name, buf.Bytes(), 0644); err != nil {
 			return errors.Wrapf(err, "failed to write Hugo post for issue #%d", issue.Number)
-		}
-		if err := h.writeOGImage(path, issue); err != nil {
-			return err
 		}
 		if err := h.writeCommentsData(path, issue); err != nil {
 			return err
@@ -366,211 +377,6 @@ func hugoTags(labels []models.Label) string {
 		values = append(values, tools.EscapeTOMLString(label.Name))
 	}
 	return "[" + strings.Join(values, ", ") + "]"
-}
-
-func (h *Hugo) writeOGImage(path string, issue models.Issue) error {
-	title := html.EscapeString(issue.Title)
-	siteTitle := html.EscapeString(h.Title)
-	author := html.EscapeString(issue.User.Login)
-	titleLines := ogTitleLines(issue.Title, ogTitleMaxWidth)
-	if len(titleLines) > ogTitleMaxLines {
-		titleLines = titleLines[:ogTitleMaxLines]
-		titleLines[ogTitleMaxLines-1] = ellipsizeOGLine(titleLines[ogTitleMaxLines-1], ogTitleMaxWidth)
-	}
-	var titleSVG strings.Builder
-	for index, line := range titleLines {
-		line = html.EscapeString(line)
-		if index == 0 {
-			fmt.Fprintf(&titleSVG, `<tspan x="120" y="174">%s</tspan>`, line)
-		} else {
-			fmt.Fprintf(&titleSVG, `<tspan x="120" dy="78">%s</tspan>`, line)
-		}
-	}
-	// Use portable system fallbacks. SVGs do not embed fonts, so the viewer
-	// selects the first installed font that supports the title's characters.
-	fontFamily := `system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "DejaVu Sans", "Liberation Sans", "FreeSans", "Noto Sans CJK SC", "Noto Sans CJK TC", "Noto Sans CJK JP", "Noto Sans CJK KR", "PingFang SC", "Microsoft YaHei", "WenQuanYi Zen Hei", Arial, sans-serif`
-	content := fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="title subtitle">
-<title id="title">%s</title>
-<desc id="subtitle">%s</desc>
-<rect width="1200" height="630" fill="#fefbfb"/>
-<rect x="84" y="75" width="1056" height="504" rx="4" fill="#ecebeb" fill-opacity=".9" stroke="#000000" stroke-width="4"/>
-<rect x="60" y="51" width="1056" height="504" rx="4" fill="#fefbfb" stroke="#000000" stroke-width="4"/>
-<text fill="#000000" font-family='%s' font-size="68" font-weight="700">%s</text>
-<text x="120" y="510" fill="#000000" font-family='%s' font-size="28">by <tspan font-weight="700">%s</tspan></text>
-<text x="1056" y="510" fill="#000000" font-family='%s' font-size="28" font-weight="700" text-anchor="end">%s</text>
-</svg>
-`, title, title, fontFamily, titleSVG.String(), fontFamily, author, fontFamily, siteTitle)
-	name := filepath.Join(path, hugoOGDir, fmt.Sprintf("issue-%d.svg", issue.Number))
-	if err := os.WriteFile(name, []byte(content), 0644); err != nil {
-		return errors.Wrapf(err, "failed to write Hugo OG image for issue #%d", issue.Number)
-	}
-	return nil
-}
-
-type ogToken struct {
-	text        string
-	spaceBefore bool
-}
-
-// ogTitleLines wraps a title into lines whose display width does not exceed
-// maxWidth. East Asian Wide/Fullwidth runes and uppercase Latin runes count as 2
-// units (bold capitals are wide, so budgeted conservatively); other printable
-// runes count as 1 (~half an em). CJK text can break between characters while
-// Latin words stay whole, and closing punctuation stays attached to the
-// preceding token so lines do not start with it.
-func ogTitleLines(title string, maxWidth int) []string {
-	if maxWidth < 1 {
-		return []string{title}
-	}
-	tokens := ogTokenizeTitle(title)
-	if len(tokens) == 0 {
-		return []string{""}
-	}
-	lines := make([]string, 0, (ogTextWidth(title)/maxWidth)+1)
-	line := ""
-	lineWidth := 0
-	flush := func() {
-		if line != "" {
-			lines = append(lines, line)
-			line = ""
-			lineWidth = 0
-		}
-	}
-	for _, tok := range tokens {
-		w := ogTextWidth(tok.text)
-		if w > maxWidth {
-			flush()
-			chunks := ogSplitWideToken(tok.text, maxWidth)
-			lines = append(lines, chunks[:len(chunks)-1]...)
-			line = chunks[len(chunks)-1]
-			lineWidth = ogTextWidth(line)
-			continue
-		}
-		sepW := 0
-		if line != "" && tok.spaceBefore {
-			sepW = 1
-		}
-		if line != "" && lineWidth+sepW+w > maxWidth {
-			flush()
-			line = tok.text
-			lineWidth = w
-			continue
-		}
-		if sepW == 1 {
-			line += " "
-		}
-		line += tok.text
-		lineWidth += sepW + w
-	}
-	flush()
-	if len(lines) == 0 {
-		return []string{""}
-	}
-	return lines
-}
-
-func ogTokenizeTitle(title string) []ogToken {
-	var tokens []ogToken
-	var word strings.Builder
-	wordSpace := false
-	spaceBefore := false
-	flushWord := func() {
-		if word.Len() > 0 {
-			tokens = append(tokens, ogToken{text: word.String(), spaceBefore: wordSpace})
-			word.Reset()
-		}
-	}
-	for _, r := range title {
-		if unicode.IsSpace(r) {
-			flushWord()
-			spaceBefore = len(tokens) > 0
-			continue
-		}
-		if ogIsNoLineStart(r) {
-			flushWord()
-			if len(tokens) > 0 {
-				// Attach closing punctuation to the previous token (even if a
-				// space preceded it) so no line starts with punctuation.
-				tokens[len(tokens)-1].text += string(r)
-				spaceBefore = false
-				continue
-			}
-		}
-		if ogIsWideRune(r) {
-			flushWord()
-			tokens = append(tokens, ogToken{text: string(r), spaceBefore: spaceBefore})
-			spaceBefore = false
-			continue
-		}
-		if word.Len() == 0 {
-			wordSpace = spaceBefore
-			spaceBefore = false
-		}
-		word.WriteRune(r)
-	}
-	flushWord()
-	return tokens
-}
-
-func ogSplitWideToken(word string, maxWidth int) []string {
-	var chunks []string
-	for _, r := range word {
-		if len(chunks) == 0 || ogTextWidth(chunks[len(chunks)-1]+string(r)) > maxWidth {
-			chunks = append(chunks, string(r))
-		} else {
-			chunks[len(chunks)-1] += string(r)
-		}
-	}
-	return chunks
-}
-
-func ogTextWidth(s string) int {
-	total := 0
-	for _, r := range s {
-		total += ogRuneWidth(r)
-	}
-	return total
-}
-
-func ogIsWideRune(r rune) bool {
-	switch width.LookupRune(r).Kind() {
-	case width.EastAsianFullwidth, width.EastAsianWide:
-		return true
-	default:
-		return false
-	}
-}
-
-var unicodeTerminalPunctuation = unicode.Properties["Terminal_Punctuation"]
-
-// ogIsNoLineStart reports runes that should not begin a line, using Unicode
-// property tables: close punctuation (Pe), final quotation marks (Pf), terminal
-// and infix separators (Terminal_Punctuation), and horizontal ellipsis.
-func ogIsNoLineStart(r rune) bool {
-	return r == '…' || unicode.Is(unicode.Pe, r) || unicode.Is(unicode.Pf, r) || unicode.Is(unicodeTerminalPunctuation, r)
-}
-
-func ogRuneWidth(r rune) int {
-	// Combining marks and zero-width joiners do not advance the cursor.
-	if r == 0x200d || unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r) {
-		return 0
-	}
-	if ogIsWideRune(r) || unicode.IsUpper(r) {
-		return 2
-	}
-	return 1
-}
-
-func ellipsizeOGLine(line string, maxWidth int) string {
-	const ellipsis = "…"
-	if maxWidth < ogTextWidth(ellipsis) {
-		return line
-	}
-	for line != "" && ogTextWidth(line+ellipsis) > maxWidth {
-		_, size := utf8.DecodeLastRuneInString(line)
-		line = line[:len(line)-size]
-	}
-	return line + ellipsis
 }
 
 func (h *Hugo) writePages(path string) error {

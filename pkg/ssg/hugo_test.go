@@ -2,6 +2,7 @@ package ssg
 
 import (
 	"encoding/xml"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kemingy/isite/pkg/models"
+	"golang.org/x/image/font/gofont/goregular"
 )
 
 func TestNewHugoUsesPaperModByDefault(t *testing.T) {
@@ -23,11 +25,67 @@ func TestHugoGenerate(t *testing.T) {
 	prepareHugoTestTheme(t, output)
 	generator := NewHugo(&models.Command{
 		Title: "A Hugo Notes \"site\"", BaseURL: "https://example.com/notes", Theme: "paper", ThemeRepo: "example/paper", Feed: true,
+		OGFormat: ogFormatPNG, OGFont: writeTestFont(t),
 	}, &models.Repository{Description: "A description"})
 	if err := generator.Generate([]models.Issue{hugoTestIssue()}, output); err != nil {
 		t.Fatal(err)
 	}
-	assertHugoGeneratedFiles(t, output)
+	assertHugoPNGCard(t, filepath.Join(output, hugoOGDir, "issue-42.png"))
+	assertHugoGeneratedFiles(t, output, "images/og/issue-42.png")
+
+	svgOutput := t.TempDir()
+	prepareHugoTestTheme(t, svgOutput)
+	svgGen := NewHugo(&models.Command{
+		Title: "A Hugo Notes \"site\"", BaseURL: "https://example.com/notes", Theme: "paper", ThemeRepo: "example/paper", Feed: true,
+		OGFormat: ogFormatSVG,
+	}, &models.Repository{Description: "A description"})
+	if err := svgGen.Generate([]models.Issue{hugoTestIssue()}, svgOutput); err != nil {
+		t.Fatal(err)
+	}
+	assertHugoGeneratedFiles(t, svgOutput, "images/og/issue-42.svg")
+	assertSVGCardFile(t, filepath.Join(svgOutput, hugoOGDir, "issue-42.svg"))
+}
+
+func writeTestFont(t *testing.T) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "regular.ttf")
+	if err := os.WriteFile(p, goregular.TTF, 0644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func assertHugoPNGCard(t *testing.T, path string) {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("expected PNG OG card at %s: %v", path, err)
+	}
+	defer func() { _ = f.Close() }()
+	cfg, err := png.DecodeConfig(f)
+	if err != nil {
+		t.Fatalf("expected valid PNG OG card: %v", err)
+	}
+	if cfg.Width != ogCardWidth || cfg.Height != ogCardHeight {
+		t.Fatalf("PNG OG size = %dx%d, want %dx%d", cfg.Width, cfg.Height, ogCardWidth, ogCardHeight)
+	}
+}
+
+func assertSVGCardFile(t *testing.T, path string) {
+	t.Helper()
+	ogImage := readHugoFile(t, path)
+	if !strings.Contains(ogImage, "<svg") || !strings.Contains(ogImage, "A quoted title") {
+		t.Errorf("generated SVG OG image does not contain the issue title:\n%s", ogImage)
+	}
+	for _, text := range []string{testAuthor, "A Hugo Notes &#34;site&#34;"} {
+		if !strings.Contains(ogImage, text) {
+			t.Errorf("generated SVG OG image does not contain %q:\n%s", text, ogImage)
+		}
+	}
+	var svg struct{}
+	if err := xml.Unmarshal([]byte(ogImage), &svg); err != nil {
+		t.Fatalf("generated OG image is not valid XML: %v", err)
+	}
 }
 
 func prepareHugoTestTheme(t *testing.T, output string) {
@@ -51,17 +109,16 @@ func hugoTestIssue() models.Issue {
 	}
 }
 
-func assertHugoGeneratedFiles(t *testing.T, output string) {
+func assertHugoGeneratedFiles(t *testing.T, output, coverImage string) {
 	t.Helper()
 	config := readHugoFile(t, filepath.Join(output, "hugo.toml"))
 	post := readHugoFile(t, filepath.Join(output, hugoContentDir, "issue-42.md"))
-	ogImage := readHugoFile(t, filepath.Join(output, hugoOGDir, "issue-42.svg"))
 	for _, text := range []string{"theme = '''paper'''", `env = "production"`, `unsafe = false`, "description = '''A description'''", "disableSpecial1stPost = true", `name = "Search"`, `home = ["HTML", "JSON", "RSS"]`} {
 		if !strings.Contains(config, text) {
 			t.Errorf("Hugo config does not contain %q:\n%s", text, config)
 		}
 	}
-	for _, text := range []string{"title = '''A quoted title'''", "tags = ['''hugo''']", "image = \"/images/og/issue-42.svg\"", "commentCount = 1", `contentKey = "issue-42"`} {
+	for _, text := range []string{"title = '''A quoted title'''", "tags = ['''hugo''']", "image = \"" + coverImage + "\"", "commentCount = 1", `contentKey = "issue-42"`} {
 		if !strings.Contains(post, text) {
 			t.Errorf("Hugo post does not contain %q:\n%s", text, post)
 		}
@@ -83,18 +140,6 @@ func assertHugoGeneratedFiles(t *testing.T, output string) {
 	}
 	if _, err := os.Stat(filepath.Join(output, hugoCommentsDataDir, "issue-42.json")); err != nil {
 		t.Fatalf("comments data was not generated: %v", err)
-	}
-	if !strings.Contains(ogImage, "<svg") || !strings.Contains(ogImage, "A quoted title") {
-		t.Errorf("generated OG image does not contain the issue title:\n%s", ogImage)
-	}
-	for _, text := range []string{testAuthor, "A Hugo Notes &#34;site&#34;"} {
-		if !strings.Contains(ogImage, text) {
-			t.Errorf("generated OG image does not contain %q:\n%s", text, ogImage)
-		}
-	}
-	var svg struct{}
-	if err := xml.Unmarshal([]byte(ogImage), &svg); err != nil {
-		t.Fatalf("generated OG image is not valid XML: %v", err)
 	}
 	for _, name := range []string{hugoAboutFile, hugoSearchFile} {
 		if _, err := os.Stat(filepath.Join(output, name)); err != nil {
@@ -227,38 +272,49 @@ func TestOGTitleLinesNeverStartWithClosingPunctuation(t *testing.T) {
 }
 
 func TestWriteOGImageBoundsLongCJKLines(t *testing.T) {
-	path := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(path, hugoOGDir), 0755); err != nil {
-		t.Fatal(err)
-	}
-	issue := models.Issue{Number: 7, Title: strings.Repeat("从熊猫头动画到人工智能短剧的演变与思考", 4)}
-	issue.User.Login = "kemingy"
-	h := &Hugo{Title: "Cyanide"}
-	if err := h.writeOGImage(path, issue); err != nil {
-		t.Fatal(err)
-	}
-	var doc struct {
-		Texts []struct {
-			Spans []string `xml:"tspan"`
-		} `xml:"text"`
-	}
-	data, err := os.ReadFile(filepath.Join(path, hugoOGDir, "issue-7.svg"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := xml.Unmarshal(data, &doc); err != nil {
-		t.Fatal(err)
-	}
-	if len(doc.Texts) == 0 || len(doc.Texts[0].Spans) != ogTitleMaxLines {
-		t.Fatalf("expected %d title tspan lines, got %+v", ogTitleMaxLines, doc.Texts)
-	}
-	for _, line := range doc.Texts[0].Spans {
-		if w := ogTextWidth(line); w > ogTitleMaxWidth {
-			t.Errorf("rendered tspan width %d exceeds %d: %q", w, ogTitleMaxWidth, line)
+	for _, format := range []string{ogFormatSVG, ogFormatPNG} {
+		path := t.TempDir()
+		issue := models.Issue{Number: 7, Title: strings.Repeat("从熊猫头动画到人工智能短剧的演变与思考", 4)}
+		issue.User.Login = "kemingy"
+		r, err := newConfiguredOGRenderer("Cyanide", format, writeTestFont(t), "")
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if !strings.HasSuffix(doc.Texts[0].Spans[ogTitleMaxLines-1], "…") {
-		t.Errorf("truncated last title line should end with ellipsis: %q", doc.Texts[0].Spans[ogTitleMaxLines-1])
+		rel, err := r.renderOG(filepath.Join(path, "static"), issue.Number, issue.Title, issue.User.Login)
+		_ = r.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if format == ogFormatPNG {
+			assertHugoPNGCard(t, filepath.Join(path, "static", filepath.FromSlash(rel)))
+			continue
+		}
+		if rel != "images/og/issue-7.svg" {
+			t.Fatalf("unexpected OG relative path %q", rel)
+		}
+		data, err := os.ReadFile(filepath.Join(path, "static", filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Texts []struct {
+				Spans []string `xml:"tspan"`
+			} `xml:"text"`
+		}
+		if err := xml.Unmarshal(data, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if len(doc.Texts) == 0 || len(doc.Texts[0].Spans) != ogTitleMaxLines {
+			t.Fatalf("expected %d title tspan lines, got %+v", ogTitleMaxLines, doc.Texts)
+		}
+		for _, line := range doc.Texts[0].Spans {
+			if w := ogTextWidth(line); w > ogTitleMaxWidth {
+				t.Errorf("rendered tspan width %d exceeds %d: %q", w, ogTitleMaxWidth, line)
+			}
+		}
+		if !strings.HasSuffix(doc.Texts[0].Spans[ogTitleMaxLines-1], "…") {
+			t.Errorf("truncated last title line should end with ellipsis: %q", doc.Texts[0].Spans[ogTitleMaxLines-1])
+		}
 	}
 }
 
